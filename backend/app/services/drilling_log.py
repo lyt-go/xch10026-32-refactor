@@ -1,9 +1,13 @@
-"""钻探日志领域服务：跨模块约束 — 日志绑定钻孔回次，填写前钻孔需已钻进。"""
+"""钻探日志领域服务：跨模块约束 — 日志绑定钻孔回次，填写前钻孔需已钻进。
+
+米值解析统一收拢在 app.services.depth_parsing，本服务只保留累计进尺的取舍规则。
+"""
 from __future__ import annotations
 
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.depth_parsing import parse_meter_value_or_none
 from app.store import store
 
 
@@ -39,18 +43,22 @@ class DrillingLogService(BaseModuleService):
         return None
 
     def get_drilling_progress(self, borehole_id: str) -> dict[str, Any]:
-        """获取单孔钻进进度。"""
+        """获取单孔钻进进度。
+
+        累计进尺按原记录逐回次现场解析，无法解读的回次仍略过；
+        不缓存解析结果，两次查询各自按实际读到的原记录得到结果。
+        """
         rows = store.rows(self.MODULE)
         bh_logs = [r for r in rows if r.get("钻孔编号") == borehole_id]
         total_rounds = len(bh_logs)
         completed = sum(1 for r in bh_logs if r.get("status") == "已审阅")
         total_depth = 0.0
         for r in bh_logs:
-            try:
-                depth = float(str(r.get("进尺深度", "0")).replace("m", "").strip())
-                total_depth += depth
-            except (ValueError, TypeError):
+            depth = parse_meter_value_or_none(r.get("进尺深度", "0"))
+            if depth is None:
+                # 无法解读的回次仍略过，不计入累计进尺
                 continue
+            total_depth += depth
         return {
             "borehole_id": borehole_id,
             "rounds": total_rounds,

@@ -38,9 +38,11 @@ class Store:
             token = self.active.set((db, module, records))
             try:
                 yield
+                # 用 INSERT OR REPLACE 兼容台账类保留模块名（如 depth_confirmation），
+                # 对已播种的业务模块而言语义与原 UPDATE 一致
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT OR REPLACE INTO modules (name, records) VALUES (?,?)",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -72,6 +74,9 @@ class Store:
             for key, encoded in db.execute(
                 "SELECT name, records FROM modules ORDER BY name"
             ):
+                if key not in SEED_ROWS:
+                    # 深度确认台账等保留模块不计入业务模块概览
+                    continue
                 rows = json.loads(encoded)
                 modules.append(
                     dict(

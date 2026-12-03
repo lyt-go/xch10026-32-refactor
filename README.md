@@ -16,8 +16,11 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/depth.py     深度确认台账接口（签发/撤回/更正/回执）
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
+│   ├── app/services/depth_parsing.py  深度米值共用解析（不缓存）
+│   ├── app/services/depth_ledger.py   深度确认与数值更正台账
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
@@ -75,3 +78,32 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 深度确认台账
+
+- 深度米值解析统一收拢在 `app/services/depth_parsing.py`：钻探累计进尺、地层区间共用同一口径，
+  不缓存解析结果，每次查询按实际读到的原记录现场解析。
+- 深度确认（凭据）与数值更正的台账在 `app/services/depth_ledger.py`，
+  持久化在保留模块名 `depth_confirmation` / `depth_correction` 下，不计入业务模块概览。
+- 数值更正核准后只改现行值，不撤销已出具的旧确认；原记录原文不改写，可回查。
+- 分层复核保存实际确认回执，重投只返回当时实际接收的原文和回次；
+  剖面审核关联本次采用的深度凭据，批准前查清凭据的撤回结果，已批准的剖面不重放。
+- 主管查实串孔可撤回已出具的确认（须说明原因）：撤回先在分层台账生效，
+  尚待审批的剖面不得再采用该凭据，重新办理确认后可继续。
+
+新增接口：
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /api/depth/confirmations` | 签发深度确认（按签发时现行值快照各回次） |
+| `GET /api/depth/confirmations/{id}` | 查询确认（含撤回结果） |
+| `POST /api/depth/confirmations/{id}/withdraw` | 撤回确认（须说明原因） |
+| `POST /api/depth/corrections` | 登记数值更正（待核准） |
+| `GET /api/depth/corrections/{id}` | 查询更正 |
+| `POST /api/depth/corrections/{id}/approve` | 核准更正 |
+| `GET /api/drilling_log/{id}/footage` | 进尺详情（原记录+核准更正+现行值） |
+| `GET /api/stratum_layer/{id}/review_receipt` | 分层复核回执（原接收是否已提交） |
+| `POST /api/profile_section/{id}/receive_confirmation` | 剖面接件/更换凭据 |
+| `GET /api/profile_section/{id}/approval_basis` | 回查剖面审核依据（当时深度） |
+
+验收脚本：`cd backend && .venv/bin/python tests/test_depth_workflow.py`
